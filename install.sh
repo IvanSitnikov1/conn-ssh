@@ -108,7 +108,12 @@ print_kitty_remote_control_hint
 # Remove only the previous package name introduced by an earlier development
 # version, so the user receives just the conn-ssh command after this install.
 pipx uninstall ssh-connect-app >/dev/null 2>&1 || true
-pipx install --force "$PROJECT_DIR"
+
+# Recreate our managed environment instead of using ``pipx install --force``.
+# With pipx's uv backend, --force can try to create a virtual environment over
+# the existing one and fail before the package is installed.
+pipx uninstall conn-ssh >/dev/null 2>&1 || true
+pipx install "$PROJECT_DIR"
 
 mkdir -p "$APPLICATIONS_DIR"
 install -m 644 "$DESKTOP_FILE" "$APPLICATIONS_DIR/$(basename -- "$DESKTOP_FILE")"
