@@ -32,7 +32,8 @@ choose_terminal() {
         printf '\nВыберите терминал для SSH-подключений:\n'
         printf '  1) GNOME Terminal\n'
         printf '  2) Konsole\n'
-        read -r -p 'Ваш выбор [1-2]: ' choice
+        printf '  3) Kitty\n'
+        read -r -p 'Ваш выбор [1-3]: ' choice
 
         case "$choice" in
             1)
@@ -43,8 +44,12 @@ choose_terminal() {
                 SELECTED_TERMINAL='konsole'
                 return 0
                 ;;
+            3)
+                SELECTED_TERMINAL='kitty'
+                return 0
+                ;;
             *)
-                printf 'Введите 1 или 2.\n' >&2
+                printf 'Введите 1, 2 или 3.\n' >&2
                 ;;
         esac
     done
@@ -84,12 +89,21 @@ configure_konsole_dbus() {
     done
 }
 
+print_kitty_remote_control_hint() {
+    [[ $SELECTED_TERMINAL == 'kitty' ]] || return 0
+
+    printf '\nЧтобы Conn SSH открывал SSH во вкладке текущего окна Kitty, добавьте\n'
+    printf 'в ~/.config/kitty/kitty.conf следующую строку и перезапустите Kitty:\n'
+    printf '  allow_remote_control yes\n'
+}
+
 SELECTED_TERMINAL=''
 KONSOLE_DBUS_ENABLED='false'
 choose_terminal
 command -v "$SELECTED_TERMINAL" >/dev/null 2>&1 || fail \
     "Не найден выбранный терминал: $SELECTED_TERMINAL"
 configure_konsole_dbus
+print_kitty_remote_control_hint
 
 # Remove only the previous package name introduced by an earlier development
 # version, so the user receives just the conn-ssh command after this install.

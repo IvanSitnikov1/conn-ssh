@@ -4,19 +4,33 @@ import tempfile
 import unittest
 from pathlib import Path
 from subprocess import CompletedProcess
-from unittest.mock import call, patch
+from unittest.mock import Mock, call, patch
 
 import ssh_connect
 
 
 class SSHConfigTests(unittest.TestCase):
+    def test_main_exits_cleanly_on_keyboard_interrupt(self) -> None:
+        standard_input = Mock()
+        standard_input.isatty.return_value = True
+        standard_output = Mock()
+        standard_output.isatty.return_value = True
+
+        with (
+            patch.object(ssh_connect, "load_hosts", return_value=[]),
+            patch.object(ssh_connect.sys, "stdin", standard_input),
+            patch.object(ssh_connect.sys, "stdout", standard_output),
+            patch.object(ssh_connect, "select_host", side_effect=KeyboardInterrupt),
+        ):
+            self.assertEqual(ssh_connect.main(), 0)
+
     def test_configured_terminal_uses_saved_supported_value(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             config = Path(temporary_directory) / "config"
-            config.write_text("terminal=konsole\n", encoding="utf-8")
+            config.write_text("terminal=kitty\n", encoding="utf-8")
 
             with patch.object(ssh_connect, "APP_CONFIG", config):
-                self.assertEqual(ssh_connect.configured_terminal(), "konsole")
+                self.assertEqual(ssh_connect.configured_terminal(), "kitty")
 
     def test_terminal_commands(self) -> None:
         self.assertEqual(
@@ -35,6 +49,70 @@ class SSHConfigTests(unittest.TestCase):
                 "server",
             ],
         )
+        self.assertEqual(
+            ssh_connect.terminal_command("kitty", "/usr/bin/ssh", "server"),
+            ["kitty", "--title", "SSH: server", "/usr/bin/ssh", "server"],
+        )
+
+    def test_kitty_opens_a_tab_in_the_current_window_via_remote_control(self) -> None:
+        with (
+            patch.dict("os.environ", {"KITTY_WINDOW_ID": "42"}, clear=True),
+            patch.object(
+                ssh_connect.subprocess,
+                "run",
+                return_value=CompletedProcess([], 0, stdout="12\n"),
+            ) as run,
+        ):
+            self.assertTrue(
+                ssh_connect.open_kitty_current_window_tab(
+                    "/usr/bin/kitty", "/usr/bin/ssh", "production"
+                )
+            )
+
+        run.assert_called_once_with(
+            [
+                "/usr/bin/kitty",
+                "@",
+                "launch",
+                "--match",
+                "window_id:42",
+                "--source-window",
+                "id:42",
+                "--type=tab",
+                "--cwd=current",
+                "--title",
+                "SSH: production",
+                "/usr/bin/ssh",
+                "production",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=ssh_connect.KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS,
+        )
+
+    def test_kitty_remote_control_is_skipped_outside_kitty(self) -> None:
+        with patch.dict("os.environ", {}, clear=True):
+            self.assertFalse(
+                ssh_connect.open_kitty_current_window_tab(
+                    "/usr/bin/kitty", "/usr/bin/ssh", "production"
+                )
+            )
+
+    def test_kitty_falls_back_when_remote_control_is_unavailable(self) -> None:
+        with (
+            patch.dict("os.environ", {"KITTY_WINDOW_ID": "42"}, clear=True),
+            patch.object(
+                ssh_connect.subprocess,
+                "run",
+                side_effect=FileNotFoundError,
+            ),
+        ):
+            self.assertFalse(
+                ssh_connect.open_kitty_current_window_tab(
+                    "/usr/bin/kitty", "/usr/bin/ssh", "production"
+                )
+            )
 
     def test_konsole_opens_a_tab_in_the_current_window_via_dbus(self) -> None:
         replies = [

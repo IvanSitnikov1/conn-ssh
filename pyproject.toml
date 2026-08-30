@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "conn-ssh"
-version = "1.0.0"
-description = "Interactive SSH host picker for GNOME Terminal or Konsole"
+version = "1.1.0"
+description = "Interactive SSH host picker for GNOME Terminal, Konsole, or Kitty"
 readme = "README.md"
 requires-python = ">=3.10"
 license = "MIT"
@@ -21,7 +21,7 @@ classifiers = [
   "Programming Language :: Python :: 3 :: Only",
   "Topic :: System :: Systems Administration",
 ]
-keywords = ["ssh", "terminal", "gnome", "kde", "konsole", "openssh", "hosts"]
+keywords = ["ssh", "terminal", "gnome", "kde", "konsole", "kitty", "openssh", "hosts"]
 
 [project.scripts]
 conn-ssh = "ssh_connect:main"

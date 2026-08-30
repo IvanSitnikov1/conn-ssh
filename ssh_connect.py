@@ -21,7 +21,7 @@ from pathlib import Path
 SSH_CONFIG = Path.home() / ".ssh" / "config"
 CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 APP_CONFIG = CONFIG_HOME / "conn-ssh" / "config"
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 PATTERN_CHARACTERS = "*?!"
 CARD_HEIGHT = 4
 CARD_GAP = 1
@@ -39,8 +39,9 @@ COLOR_AVAILABLE = 9
 COLOR_SELECTED_AVAILABLE = 10
 COLOR_SELECTED_UNAVAILABLE = 11
 
-SUPPORTED_TERMINALS = {"gnome-terminal", "konsole"}
+SUPPORTED_TERMINALS = {"gnome-terminal", "konsole", "kitty"}
 KONSOLE_DBUS_TIMEOUT_SECONDS = 5
+KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS = 5
 
 
 class KonsoleDBusError(RuntimeError):
@@ -83,6 +84,8 @@ def terminal_command(terminal: str, ssh: str, host: str) -> list[str]:
         ]
     if terminal == "konsole":
         return [terminal, "--new-tab", "-e", ssh, host]
+    if terminal == "kitty":
+        return [terminal, "--title", f"SSH: {host}", ssh, host]
     raise ValueError(f"Неподдерживаемый терминал: {terminal}")
 
 
@@ -191,6 +194,50 @@ def open_konsole_current_window_tab(ssh: str, host: str) -> bool:
             "Включите в настройках Konsole пункт «Разрешить чувствительные "
             "к безопасности части D-Bus API», затем перезапустите Konsole."
         ) from error
+
+    return True
+
+
+def open_kitty_current_window_tab(kitty: str, ssh: str, host: str) -> bool:
+    """Open ``ssh host`` in a tab of the Kitty window running this app.
+
+    Kitty exposes the current window identifier to child processes. The remote
+    control command targets that exact window, so the tab is created in the
+    right Kitty OS window even when another Kitty window has focus.
+
+    ``False`` means the program was not started inside Kitty or remote control
+    is unavailable, so the caller may fall back to opening a separate Kitty
+    window.
+    """
+
+    window_id = os.environ.get("KITTY_WINDOW_ID")
+    if not window_id:
+        return False
+
+    try:
+        subprocess.run(
+            [
+                kitty,
+                "@",
+                "launch",
+                "--match",
+                f"window_id:{window_id}",
+                "--source-window",
+                f"id:{window_id}",
+                "--type=tab",
+                "--cwd=current",
+                "--title",
+                f"SSH: {host}",
+                ssh,
+                host,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS,
+        )
+    except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
+        return False
 
     return True
 
@@ -1087,6 +1134,8 @@ def main() -> int:
     while True:
         try:
             host = select_host(hosts)
+        except KeyboardInterrupt:
+            return 0
         except curses.error as error:
             print(f"Не удалось открыть интерактивный список: {error}")
             return 1
@@ -1113,6 +1162,10 @@ def main() -> int:
             except KonsoleDBusError as error:
                 print(error)
                 return 1
+
+        if configured == "kitty":
+            if open_kitty_current_window_tab(terminal, ssh, host):
+                continue
 
         try:
             subprocess.Popen(
