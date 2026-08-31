@@ -97,13 +97,80 @@ print_kitty_remote_control_hint() {
     printf '  allow_remote_control yes\n'
 }
 
+configure_kitty_ssh_term() {
+    local answer
+
+    [[ $SELECTED_TERMINAL == 'kitty' ]] || return 0
+
+    printf '\nДля SSH-сеансов, открываемых через Kitty, можно установить\n'
+    printf 'TERM=xterm-256color. Это также добавит в конфигурацию текущей\n'
+    printf "%s\n" "оболочки alias ssh='TERM=xterm-256color ssh'."
+
+    while true; do
+        read -r -p 'Включить эту настройку? [y/N]: ' answer
+        case "$answer" in
+            [YyДд]|[Yy][Ee][Ss]|[Дд][Аа])
+                KITTY_SSH_TERM='xterm-256color'
+                return 0
+                ;;
+            ''|[Nn]|[Nn][Oo]|[Нн][Ее][Тт])
+                return 0
+                ;;
+            *)
+                printf 'Введите y или n.\n' >&2
+                ;;
+        esac
+    done
+}
+
+shell_config_for_current_shell() {
+    case "${SHELL:-}" in
+        */zsh|zsh)
+            printf '%s\n' "${ZDOTDIR:-"$HOME"}/.zshrc"
+            ;;
+        */bash|bash)
+            printf '%s\n' "$HOME/.bashrc"
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+install_ssh_term_alias() {
+    local shell_config
+    local alias_line="alias ssh='TERM=xterm-256color ssh'"
+
+    [[ -n $KITTY_SSH_TERM ]] || return 0
+    if ! shell_config=$(shell_config_for_current_shell); then
+        printf 'Не удалось определить конфигурационный файл текущей оболочки;\n' >&2
+        printf 'добавьте вручную: %s\n' "$alias_line" >&2
+        return 0
+    fi
+
+    if [[ -f $shell_config ]] && grep -Fqx "$alias_line" "$shell_config"; then
+        return 0
+    fi
+    if [[ -f $shell_config ]] && grep -Eq '^[[:space:]]*alias[[:space:]]+ssh=' "$shell_config"; then
+        printf 'В %s уже задан alias ssh; существующее значение не изменено.\n' \
+            "$shell_config" >&2
+        return 0
+    fi
+
+    mkdir -p "$(dirname -- "$shell_config")"
+    printf '\n# Added by Conn SSH for Kitty SSH sessions.\n%s\n' "$alias_line" \
+        >> "$shell_config"
+}
+
 SELECTED_TERMINAL=''
 KONSOLE_DBUS_ENABLED='false'
+KITTY_SSH_TERM=''
 choose_terminal
 command -v "$SELECTED_TERMINAL" >/dev/null 2>&1 || fail \
     "Не найден выбранный терминал: $SELECTED_TERMINAL"
 configure_konsole_dbus
 print_kitty_remote_control_hint
+configure_kitty_ssh_term
 
 # Remove only the previous package name introduced by an earlier development
 # version, so the user receives just the conn-ssh command after this install.
@@ -123,9 +190,13 @@ mkdir -p "$CONFIG_DIR"
 config_temporary_file=$(mktemp "$CONFIG_DIR/.config.XXXXXX")
 trap 'rm -f -- "$config_temporary_file"' EXIT
 printf 'terminal=%s\n' "$SELECTED_TERMINAL" > "$config_temporary_file"
+if [[ -n $KITTY_SSH_TERM ]]; then
+    printf 'kitty_ssh_term=%s\n' "$KITTY_SSH_TERM" >> "$config_temporary_file"
+fi
 chmod 600 "$config_temporary_file"
 mv -- "$config_temporary_file" "$CONFIG_FILE"
 trap - EXIT
+install_ssh_term_alias
 
 if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPLICATIONS_DIR" >/dev/null 2>&1 || true

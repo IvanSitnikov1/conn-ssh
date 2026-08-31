@@ -32,6 +32,27 @@ class SSHConfigTests(unittest.TestCase):
             with patch.object(ssh_connect, "APP_CONFIG", config):
                 self.assertEqual(ssh_connect.configured_terminal(), "kitty")
 
+    def test_configured_kitty_ssh_term_uses_opt_in_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config = Path(temporary_directory) / "config"
+            config.write_text(
+                "terminal=kitty\nkitty_ssh_term=xterm-256color\n",
+                encoding="utf-8",
+            )
+
+            with patch.object(ssh_connect, "APP_CONFIG", config):
+                self.assertEqual(
+                    ssh_connect.configured_kitty_ssh_term(), "xterm-256color"
+                )
+
+    def test_configured_kitty_ssh_term_ignores_unknown_value(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            config = Path(temporary_directory) / "config"
+            config.write_text("kitty_ssh_term=xterm-kitty\n", encoding="utf-8")
+
+            with patch.object(ssh_connect, "APP_CONFIG", config):
+                self.assertIsNone(ssh_connect.configured_kitty_ssh_term())
+
     def test_terminal_commands(self) -> None:
         self.assertEqual(
             ssh_connect.terminal_command("konsole", "/usr/bin/ssh", "server"),
@@ -52,6 +73,20 @@ class SSHConfigTests(unittest.TestCase):
         self.assertEqual(
             ssh_connect.terminal_command("kitty", "/usr/bin/ssh", "server"),
             ["kitty", "--title", "SSH: server", "/usr/bin/ssh", "server"],
+        )
+        self.assertEqual(
+            ssh_connect.terminal_command(
+                "kitty", "/usr/bin/ssh", "server", "xterm-256color"
+            ),
+            [
+                "kitty",
+                "--title",
+                "SSH: server",
+                "env",
+                "TERM=xterm-256color",
+                "/usr/bin/ssh",
+                "server",
+            ],
         )
 
     def test_kitty_opens_a_tab_in_the_current_window_via_remote_control(self) -> None:
@@ -82,6 +117,48 @@ class SSHConfigTests(unittest.TestCase):
                 "--cwd=current",
                 "--title",
                 "SSH: production",
+                "/usr/bin/ssh",
+                "production",
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=ssh_connect.KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS,
+        )
+
+    def test_kitty_tab_sets_opted_in_term(self) -> None:
+        with (
+            patch.dict("os.environ", {"KITTY_WINDOW_ID": "42"}, clear=True),
+            patch.object(
+                ssh_connect.subprocess,
+                "run",
+                return_value=CompletedProcess([], 0, stdout="12\n"),
+            ) as run,
+        ):
+            self.assertTrue(
+                ssh_connect.open_kitty_current_window_tab(
+                    "/usr/bin/kitty",
+                    "/usr/bin/ssh",
+                    "production",
+                    "xterm-256color",
+                )
+            )
+
+        run.assert_called_once_with(
+            [
+                "/usr/bin/kitty",
+                "@",
+                "launch",
+                "--match",
+                "window_id:42",
+                "--source-window",
+                "id:42",
+                "--type=tab",
+                "--cwd=current",
+                "--title",
+                "SSH: production",
+                "env",
+                "TERM=xterm-256color",
                 "/usr/bin/ssh",
                 "production",
             ],

@@ -21,7 +21,7 @@ from pathlib import Path
 SSH_CONFIG = Path.home() / ".ssh" / "config"
 CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config"))
 APP_CONFIG = CONFIG_HOME / "conn-ssh" / "config"
-__version__ = "1.1.0"
+__version__ = "1.1.2"
 PATTERN_CHARACTERS = "*?!"
 CARD_HEIGHT = 4
 CARD_GAP = 1
@@ -69,7 +69,28 @@ def configured_terminal() -> str:
     return "gnome-terminal"
 
 
-def terminal_command(terminal: str, ssh: str, host: str) -> list[str]:
+def configured_kitty_ssh_term() -> str | None:
+    """Return the optional TERM override for SSH sessions opened in Kitty."""
+
+    try:
+        lines = APP_CONFIG.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return None
+
+    for line in lines:
+        key, separator, value = line.partition("=")
+        if (
+            separator
+            and key.strip() == "kitty_ssh_term"
+            and value.strip() == "xterm-256color"
+        ):
+            return "xterm-256color"
+    return None
+
+
+def terminal_command(
+    terminal: str, ssh: str, host: str, kitty_ssh_term: str | None = None
+) -> list[str]:
     """Build the command that opens an SSH session in the selected terminal."""
 
     if terminal == "gnome-terminal":
@@ -85,7 +106,10 @@ def terminal_command(terminal: str, ssh: str, host: str) -> list[str]:
     if terminal == "konsole":
         return [terminal, "--new-tab", "-e", ssh, host]
     if terminal == "kitty":
-        return [terminal, "--title", f"SSH: {host}", ssh, host]
+        command = [terminal, "--title", f"SSH: {host}"]
+        if kitty_ssh_term:
+            command.extend(["env", f"TERM={kitty_ssh_term}"])
+        return [*command, ssh, host]
     raise ValueError(f"Неподдерживаемый терминал: {terminal}")
 
 
@@ -198,7 +222,9 @@ def open_konsole_current_window_tab(ssh: str, host: str) -> bool:
     return True
 
 
-def open_kitty_current_window_tab(kitty: str, ssh: str, host: str) -> bool:
+def open_kitty_current_window_tab(
+    kitty: str, ssh: str, host: str, kitty_ssh_term: str | None = None
+) -> bool:
     """Open ``ssh host`` in a tab of the Kitty window running this app.
 
     Kitty exposes the current window identifier to child processes. The remote
@@ -214,23 +240,29 @@ def open_kitty_current_window_tab(kitty: str, ssh: str, host: str) -> bool:
     if not window_id:
         return False
 
+    command = [
+        kitty,
+        "@",
+        "launch",
+        "--match",
+        f"window_id:{window_id}",
+        "--source-window",
+        f"id:{window_id}",
+        "--type=tab",
+        "--cwd=current",
+        "--title",
+        f"SSH: {host}",
+    ]
+    if kitty_ssh_term:
+        # Kitty sets TERM for a launched window after applying --env. Run env
+        # as the child process instead, so it overrides Kitty's default only
+        # for the SSH command.
+        command.extend(["env", f"TERM={kitty_ssh_term}"])
+    command.extend([ssh, host])
+
     try:
         subprocess.run(
-            [
-                kitty,
-                "@",
-                "launch",
-                "--match",
-                f"window_id:{window_id}",
-                "--source-window",
-                f"id:{window_id}",
-                "--type=tab",
-                "--cwd=current",
-                "--title",
-                f"SSH: {host}",
-                ssh,
-                host,
-            ],
+            command,
             check=True,
             capture_output=True,
             text=True,
@@ -1163,13 +1195,17 @@ def main() -> int:
                 print(error)
                 return 1
 
+        kitty_ssh_term = (
+            configured_kitty_ssh_term() if configured == "kitty" else None
+        )
         if configured == "kitty":
-            if open_kitty_current_window_tab(terminal, ssh, host):
+            if open_kitty_current_window_tab(terminal, ssh, host, kitty_ssh_term):
                 continue
 
         try:
             subprocess.Popen(
-                terminal_command(configured, ssh, host), start_new_session=True
+                terminal_command(configured, ssh, host, kitty_ssh_term),
+                start_new_session=True,
             )
         except OSError as error:
             print(f"Не удалось открыть вкладку: {error}")

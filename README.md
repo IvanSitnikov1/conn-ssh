@@ -74,6 +74,13 @@ allow_remote_control yes
 Kitty, управлять его вкладками. Без неё Conn SSH открывает SSH в отдельном
 окне Kitty.
 
+При выборе Kitty установщик также предложит дополнительно устанавливать
+`TERM=xterm-256color` в SSH-сеансах, открытых через Conn SSH. Если согласиться,
+в `~/.config/conn-ssh/config` будет добавлен параметр
+`kitty_ssh_term=xterm-256color`, а в конфигурацию текущей оболочки будет
+добавлен `alias ssh='TERM=xterm-256color ssh'` (`~/.zshrc` для zsh или
+`~/.bashrc` для bash). Уже существующий `alias ssh` установщик не заменяет.
+
 После этого приложение запускается из терминала так:
 
 ```bash

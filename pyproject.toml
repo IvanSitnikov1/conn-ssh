@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "conn-ssh"
-version = "1.1.0"
+version = "1.1.2"
 description = "Interactive SSH host picker for GNOME Terminal, Konsole, or Kitty"
 readme = "README.md"
 requires-python = ">=3.10"
