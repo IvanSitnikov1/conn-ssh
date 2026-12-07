@@ -12,9 +12,13 @@ license = "MIT"
 authors = [
   { name = "IvanSitnikov1" },
 ]
+dependencies = [
+  "PySide6>=6.6",
+]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console :: Curses",
+  "Environment :: X11 Applications :: Qt",
   "Intended Audience :: End Users/Desktop",
   "Operating System :: POSIX :: Linux",
   "Programming Language :: Python :: 3",
@@ -27,4 +31,4 @@ keywords = ["ssh", "terminal", "gnome", "kde", "konsole", "kitty", "openssh", "h
 conn-ssh = "ssh_connect:main"
 
 [tool.setuptools]
-py-modules = ["ssh_connect"]
+py-modules = ["ssh_connect", "conn_ssh_gui", "conn_ssh_kitty_tab"]

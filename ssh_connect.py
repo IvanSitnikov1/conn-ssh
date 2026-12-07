@@ -3,8 +3,11 @@
 
 from __future__ import annotations
 
+import argparse
 import curses
 import glob
+import fcntl
+import hashlib
 import math
 import os
 import re
@@ -14,6 +17,8 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+import stat
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 
@@ -46,6 +51,13 @@ KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS = 5
 
 class KonsoleDBusError(RuntimeError):
     """Raised when a new tab cannot be created in the current Konsole window."""
+
+
+class SessionError(RuntimeError):
+    """Raised when an SSH session cannot be opened in the configured terminal.
+
+    The message is meant to be shown to the user as is.
+    """
 
 
 def configured_terminal() -> str:
@@ -89,14 +101,15 @@ def configured_kitty_ssh_term() -> str | None:
 
 
 def terminal_command(
-    terminal: str, ssh: str, host: str, kitty_ssh_term: str | None = None
+    terminal: str, ssh: str, host: str, kitty_ssh_term: str | None = None,
+    *, new_window: bool = False,
 ) -> list[str]:
     """Build the command that opens an SSH session in the selected terminal."""
 
     if terminal == "gnome-terminal":
         return [
             terminal,
-            "--tab",
+            "--window" if new_window else "--tab",
             "--active",
             f"--title=SSH: {host}",
             "--",
@@ -104,6 +117,8 @@ def terminal_command(
             host,
         ]
     if terminal == "konsole":
+        if new_window:
+            return [terminal, "-e", ssh, host]
         return [terminal, "--new-tab", "-e", ssh, host]
     if terminal == "kitty":
         command = [terminal, "--title", f"SSH: {host}"]
@@ -223,7 +238,8 @@ def open_konsole_current_window_tab(ssh: str, host: str) -> bool:
 
 
 def open_kitty_current_window_tab(
-    kitty: str, ssh: str, host: str, kitty_ssh_term: str | None = None
+    kitty: str, ssh: str, host: str, kitty_ssh_term: str | None = None,
+    *, focus: bool = False,
 ) -> bool:
     """Open ``ssh host`` in a tab of the Kitty window running this app.
 
@@ -261,7 +277,7 @@ def open_kitty_current_window_tab(
     command.extend([ssh, host])
 
     try:
-        subprocess.run(
+        result = subprocess.run(
             command,
             check=True,
             capture_output=True,
@@ -270,6 +286,18 @@ def open_kitty_current_window_tab(
         )
     except (OSError, subprocess.CalledProcessError, subprocess.TimeoutExpired):
         return False
+
+    if focus:
+        target = result.stdout.strip()
+        try:
+            if not target.isdecimal():
+                raise ValueError("Некорректный идентификатор окна Kitty")
+            subprocess.run(
+                [kitty, "@", "focus-window", "--match", f"id:{target}"],
+                check=True, capture_output=True, timeout=KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS,
+            )
+        except (ValueError, OSError, subprocess.SubprocessError) as error:
+            raise SessionError("Вкладка SSH открыта, но не удалось передать фокус Kitty.") from error
 
     return True
 
@@ -620,6 +648,12 @@ def _check_host_available(alias: str, hostname: str) -> bool:
             return True
     except OSError:
         return False
+
+
+def check_host_available(alias: str, hostname: str) -> bool:
+    """Public wrapper around the availability probe, used by the Qt interface."""
+
+    return _check_host_available(alias, hostname)
 
 
 def _start_host_checks(
@@ -1156,7 +1190,102 @@ def select_host(hosts: list[tuple[str, str]]) -> str | None:
     return curses.wrapper(_select_host, hosts)
 
 
-def main() -> int:
+def _open_gui_kitty(terminal: str, ssh: str, host: str, term: str | None, token: str | None) -> None:
+    """Share one Kitty window between graphical launches in this desktop session."""
+    runtime = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir())
+    directory = runtime / f"conn-ssh-{os.getuid()}"
+    directory.mkdir(mode=0o700, exist_ok=True)
+    info = directory.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise SessionError("Каталог управления Kitty должен принадлежать пользователю и иметь режим 0700.")
+    display = os.environ.get("WAYLAND_DISPLAY") or os.environ.get("DISPLAY", "")
+    session = hashlib.sha256(display.encode()).hexdigest()[:12]
+    endpoint = directory / f"{session}.sock"
+    address = f"unix:{endpoint}"
+    child = (["env", f"TERM={term}"] if term else []) + [ssh, host]
+    with (directory / f"{session}.lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with socket.socket(socket.AF_UNIX) as probe:
+            try:
+                probe.connect(str(endpoint))
+            except (FileNotFoundError, ConnectionRefusedError):
+                endpoint.unlink(missing_ok=True)
+            else:
+                kitten = Path(__file__).with_name("conn_ssh_kitty_tab.py")
+                result = subprocess.run(
+                    [terminal, "@", "--to", address, "kitten", str(kitten),
+                     token or "", f"SSH: {host}", *child],
+                    capture_output=True, text=True, timeout=KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS,
+                )
+                if result.returncode or result.stdout.strip() != "opened":
+                    raise SessionError(result.stderr.strip() or "Kitty не подтвердила открытие вкладки.")
+                return
+
+        env = os.environ.copy()
+        if token:
+            env["XDG_ACTIVATION_TOKEN"] = token
+        process = subprocess.Popen(
+            [terminal, "--listen-on", address, "-o", "allow_remote_control=socket-only",
+             "--session", "none", "--title", f"SSH: {host}", *child],
+            env=env, start_new_session=True,
+        )
+        deadline = time.monotonic() + KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS
+        while not endpoint.exists():
+            if process.poll() is not None or time.monotonic() >= deadline:
+                raise SessionError("Kitty не открыла сокет для SSH-вкладок.")
+            time.sleep(0.025)
+
+
+def open_session(host: str, *, foreground: bool = False, activation_token: str | None = None) -> None:
+    """Open ``ssh host`` in a new tab of the terminal chosen during installation.
+
+    Raises :class:`SessionError` with a user-facing message when the session
+    cannot be opened.
+    """
+
+    configured = configured_terminal()
+    terminal = shutil.which(configured)
+    ssh = shutil.which("ssh")
+    if terminal is None or ssh is None:
+        if terminal is None:
+            raise SessionError(
+                f"Не найден настроенный терминал: {configured}. "
+                "Запустите install.sh повторно и выберите доступный терминал."
+            )
+        raise SessionError("Команда ssh не найдена.")
+
+    if configured == "konsole" and not foreground:
+        try:
+            if open_konsole_current_window_tab(ssh, host):
+                return
+        except KonsoleDBusError as error:
+            raise SessionError(str(error)) from error
+
+    kitty_ssh_term = configured_kitty_ssh_term() if configured == "kitty" else None
+    if configured == "kitty" and foreground:
+        try:
+            _open_gui_kitty(terminal, ssh, host, kitty_ssh_term, activation_token)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise SessionError(f"Не удалось открыть вкладку Kitty: {error}") from error
+        return
+    if configured == "kitty":
+        if open_kitty_current_window_tab(terminal, ssh, host, kitty_ssh_term, focus=foreground):
+            return
+
+    launch_env = os.environ | {"XDG_ACTIVATION_TOKEN": activation_token} if activation_token else None
+    try:
+        subprocess.Popen(
+            terminal_command(configured, ssh, host, kitty_ssh_term),
+            start_new_session=True,
+            env=launch_env,
+        )
+    except OSError as error:
+        raise SessionError(f"Не удалось открыть вкладку: {error}") from error
+
+
+def run_cli() -> int:
+    """Run the original curses interface."""
+
     hosts = load_hosts()
 
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -1174,42 +1303,54 @@ def main() -> int:
         if host is None:
             return 0
 
-        configured = configured_terminal()
-        terminal = shutil.which(configured)
-        ssh = shutil.which("ssh")
-        if terminal is None or ssh is None:
-            if terminal is None:
-                print(
-                    f"Не найден настроенный терминал: {configured}. "
-                    "Запустите install.sh повторно и выберите доступный терминал."
-                )
-            else:
-                print("Команда ssh не найдена.")
-            return 1
-
-        if configured == "konsole":
-            try:
-                if open_konsole_current_window_tab(ssh, host):
-                    continue
-            except KonsoleDBusError as error:
-                print(error)
-                return 1
-
-        kitty_ssh_term = (
-            configured_kitty_ssh_term() if configured == "kitty" else None
-        )
-        if configured == "kitty":
-            if open_kitty_current_window_tab(terminal, ssh, host, kitty_ssh_term):
-                continue
-
         try:
-            subprocess.Popen(
-                terminal_command(configured, ssh, host, kitty_ssh_term),
-                start_new_session=True,
-            )
-        except OSError as error:
-            print(f"Не удалось открыть вкладку: {error}")
+            open_session(host)
+        except SessionError as error:
+            print(error)
             return 1
+
+
+def run_gui() -> int:
+    """Run the Qt interface. Imported lazily to keep the CLI free of Qt."""
+
+    if not os.environ.get("DISPLAY") and not os.environ.get("WAYLAND_DISPLAY"):
+        print(
+            "Не найден графический дисплей (DISPLAY/WAYLAND_DISPLAY).\n"
+            "Запустите conn-ssh в графической сессии или используйте conn-ssh --cli."
+        )
+        return 1
+
+    try:
+        from conn_ssh_gui import run
+    except ImportError as error:
+        print(
+            f"Не удалось загрузить графический интерфейс: {error}\n"
+            "Установите зависимости (PySide6) или запустите conn-ssh --cli."
+        )
+        return 1
+    return run()
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="conn-ssh",
+        description="Выбор SSH-хоста из ~/.ssh/config и подключение к нему.",
+    )
+    parser.add_argument(
+        "--cli",
+        action="store_true",
+        help="использовать прежний интерфейс на базе curses",
+    )
+    parser.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {__version__}",
+    )
+    arguments = parser.parse_args(argv)
+
+    if arguments.cli:
+        return run_cli()
+    return run_gui()
 
 
 if __name__ == "__main__":

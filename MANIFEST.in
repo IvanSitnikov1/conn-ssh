@@ -2,3 +2,4 @@ include LICENSE
 include install.sh
 include uninstall.sh
 include desktop/io.github.ivansitnikov1.connssh.desktop
+include desktop/io.github.ivansitnikov1.connssh-cli.desktop

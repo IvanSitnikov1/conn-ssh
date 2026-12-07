@@ -10,7 +10,7 @@ import ssh_connect
 
 
 class SSHConfigTests(unittest.TestCase):
-    def test_main_exits_cleanly_on_keyboard_interrupt(self) -> None:
+    def test_cli_exits_cleanly_on_keyboard_interrupt(self) -> None:
         standard_input = Mock()
         standard_input.isatty.return_value = True
         standard_output = Mock()
@@ -22,7 +22,63 @@ class SSHConfigTests(unittest.TestCase):
             patch.object(ssh_connect.sys, "stdout", standard_output),
             patch.object(ssh_connect, "select_host", side_effect=KeyboardInterrupt),
         ):
-            self.assertEqual(ssh_connect.main(), 0)
+            self.assertEqual(ssh_connect.run_cli(), 0)
+
+    def test_main_runs_the_cli_with_the_cli_flag(self) -> None:
+        with patch.object(ssh_connect, "run_cli", return_value=0) as run_cli:
+            self.assertEqual(ssh_connect.main(["--cli"]), 0)
+        run_cli.assert_called_once_with()
+
+    def test_main_runs_the_gui_by_default(self) -> None:
+        with patch.object(ssh_connect, "run_gui", return_value=0) as run_gui:
+            self.assertEqual(ssh_connect.main([]), 0)
+        run_gui.assert_called_once_with()
+
+    def test_open_session_uses_the_configured_terminal(self) -> None:
+        with (
+            patch.object(ssh_connect, "configured_terminal", return_value="konsole"),
+            patch.object(ssh_connect.shutil, "which", return_value="/usr/bin/thing"),
+            patch.object(
+                ssh_connect, "open_konsole_current_window_tab", return_value=False
+            ),
+            patch.object(ssh_connect, "terminal_command", return_value=["cmd"]),
+            patch.object(ssh_connect.subprocess, "Popen") as popen,
+        ):
+            ssh_connect.open_session("production")
+
+        popen.assert_called_once_with(["cmd"], start_new_session=True, env=None)
+
+    def test_gui_routes_kitty_connections_to_shared_window(self) -> None:
+        with (
+            patch.object(ssh_connect, "configured_terminal", return_value="kitty"),
+            patch.object(ssh_connect, "configured_kitty_ssh_term", return_value=None),
+            patch.object(ssh_connect.shutil, "which", side_effect=lambda name: name),
+            patch.object(ssh_connect, "_open_gui_kitty") as open_tab,
+        ):
+            ssh_connect.open_session("production", foreground=True, activation_token="fresh")
+        open_tab.assert_called_once_with("kitty", "ssh", "production", None, "fresh")
+
+    def test_open_session_reports_a_missing_terminal(self) -> None:
+        with (
+            patch.object(ssh_connect, "configured_terminal", return_value="kitty"),
+            patch.object(ssh_connect.shutil, "which", return_value=None),
+        ):
+            with self.assertRaises(ssh_connect.SessionError):
+                ssh_connect.open_session("production")
+
+    def test_open_session_wraps_konsole_dbus_errors(self) -> None:
+        with (
+            patch.object(ssh_connect, "configured_terminal", return_value="konsole"),
+            patch.object(ssh_connect.shutil, "which", return_value="/usr/bin/thing"),
+            patch.object(
+                ssh_connect,
+                "open_konsole_current_window_tab",
+                side_effect=ssh_connect.KonsoleDBusError("boom"),
+            ),
+        ):
+            with self.assertRaises(ssh_connect.SessionError) as context:
+                ssh_connect.open_session("production")
+        self.assertIn("boom", str(context.exception))
 
     def test_configured_terminal_uses_saved_supported_value(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
@@ -125,6 +181,15 @@ class SSHConfigTests(unittest.TestCase):
             text=True,
             timeout=ssh_connect.KITTY_REMOTE_CONTROL_TIMEOUT_SECONDS,
         )
+
+    def test_gui_focus_targets_the_new_kitty_window(self) -> None:
+        with (
+            patch.dict("os.environ", {"KITTY_WINDOW_ID": "42"}, clear=True),
+            patch.object(ssh_connect.subprocess, "run", return_value=CompletedProcess([], 0, stdout="12\n")) as run,
+        ):
+            ssh_connect.open_kitty_current_window_tab("kitty", "ssh", "production", focus=True)
+        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_args.args[0], ["kitty", "@", "focus-window", "--match", "id:12"])
 
     def test_kitty_tab_sets_opted_in_term(self) -> None:
         with (

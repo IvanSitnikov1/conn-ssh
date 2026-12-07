@@ -1,0 +1,11 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Conn SSH (CLI)
+Comment=Choose an SSH host in a terminal window
+Exec=conn-ssh --cli
+Icon=utilities-terminal
+Terminal=true
+Categories=Network;System;Utility;
+Keywords=SSH;server;terminal;connection;
+StartupNotify=true

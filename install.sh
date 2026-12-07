@@ -5,6 +5,7 @@ set -Eeuo pipefail
 
 readonly PROJECT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 readonly DESKTOP_FILE="$PROJECT_DIR/desktop/io.github.ivansitnikov1.connssh.desktop"
+readonly CLI_DESKTOP_FILE="$PROJECT_DIR/desktop/io.github.ivansitnikov1.connssh-cli.desktop"
 readonly DATA_HOME="${XDG_DATA_HOME:-"$HOME/.local/share"}"
 readonly APPLICATIONS_DIR="$DATA_HOME/applications"
 readonly CONFIG_HOME="${XDG_CONFIG_HOME:-"$HOME/.config"}"
@@ -22,6 +23,7 @@ command -v pipx >/dev/null 2>&1 || fail \
     'Не найден pipx. Установите его через менеджер пакетов (например, sudo pacman -S python-pipx).'
 command -v ssh >/dev/null 2>&1 || fail 'Не найден клиент OpenSSH (ssh).'
 [[ -f $DESKTOP_FILE ]] || fail "Не найден ярлык приложения: $DESKTOP_FILE"
+[[ -f $CLI_DESKTOP_FILE ]] || fail "Не найден ярлык приложения: $CLI_DESKTOP_FILE"
 [[ -t 0 && -t 1 ]] || fail \
     'Для выбора терминала запустите install.sh в интерактивном терминале.'
 
@@ -184,6 +186,7 @@ pipx install "$PROJECT_DIR"
 
 mkdir -p "$APPLICATIONS_DIR"
 install -m 644 "$DESKTOP_FILE" "$APPLICATIONS_DIR/$(basename -- "$DESKTOP_FILE")"
+install -m 644 "$CLI_DESKTOP_FILE" "$APPLICATIONS_DIR/$(basename -- "$CLI_DESKTOP_FILE")"
 rm -f -- "$LEGACY_DESKTOP_FILE"
 
 mkdir -p "$CONFIG_DIR"
@@ -202,7 +205,7 @@ if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$APPLICATIONS_DIR" >/dev/null 2>&1 || true
 fi
 
-printf 'Conn SSH установлен. Терминал: %s. Запуск: conn-ssh или через меню приложений.\n' \
+printf 'Conn SSH установлен. Терминал: %s. Запуск: conn-ssh (GUI), conn-ssh --cli или через меню приложений.\n' \
     "$SELECTED_TERMINAL"
 if [[ $KONSOLE_DBUS_ENABLED == 'true' ]]; then
     printf 'Перезапустите Konsole, чтобы подключение открывалось в его текущем окне.\n'

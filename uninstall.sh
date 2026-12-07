@@ -4,10 +4,12 @@
 set -Eeuo pipefail
 
 readonly DESKTOP_FILE_NAME="io.github.ivansitnikov1.connssh.desktop"
+readonly CLI_DESKTOP_FILE_NAME="io.github.ivansitnikov1.connssh-cli.desktop"
 readonly LEGACY_DESKTOP_FILE_NAME="io.github.ivansitnikov1.sshconnect.desktop"
 readonly DATA_HOME="${XDG_DATA_HOME:-"$HOME/.local/share"}"
 readonly APPLICATIONS_DIR="$DATA_HOME/applications"
 readonly INSTALLED_DESKTOP_FILE="$APPLICATIONS_DIR/$DESKTOP_FILE_NAME"
+readonly INSTALLED_CLI_DESKTOP_FILE="$APPLICATIONS_DIR/$CLI_DESKTOP_FILE_NAME"
 readonly LEGACY_DESKTOP_FILE="$APPLICATIONS_DIR/$LEGACY_DESKTOP_FILE_NAME"
 
 if command -v pipx >/dev/null 2>&1; then
@@ -15,6 +17,7 @@ if command -v pipx >/dev/null 2>&1; then
 fi
 
 rm -f -- "$INSTALLED_DESKTOP_FILE"
+rm -f -- "$INSTALLED_CLI_DESKTOP_FILE"
 rm -f -- "$LEGACY_DESKTOP_FILE"
 
 if command -v update-desktop-database >/dev/null 2>&1; then
